@@ -1,3 +1,5 @@
+import random
+
 import math
 from platform import node
 
@@ -5,6 +7,7 @@ import numpy as np
 import matplotlib.pyplot as plt
 from graphviz import Digraph
 from numpy.distutils.fcompiler import none
+import torch
 
 
 def trace(root):
@@ -47,6 +50,7 @@ class Value:
         return f"Value(data={self.data})"
 
     def __add__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
         out = Value(self.data + other.data, (self, other), '+')
 
         def _backward():
@@ -57,6 +61,7 @@ class Value:
         return out
 
     def __mul__(self, other):
+        other = other if isinstance(other, Value) else Value(other)
         out = Value(self.data * other.data, (self, other), "*")
 
         def _backward():
@@ -66,6 +71,32 @@ class Value:
         out._backward = _backward
         return out
 
+    def __rmul__(self, other):
+        return self * other
+
+    #def __radd__(self, other):
+    #    return self + other
+
+    def __truediv__(self, other):
+        return self * other ** -1
+
+    def __neg__(self):
+        return self * -1
+
+    def __sub__(self, other):
+        return self + (-other)
+
+    def __pow__(self, other):
+        assert isinstance(other, (int , float)), ""
+        out = Value(self.data ** other, (self,), f'**{other}')
+
+        def _backward():
+            self.grad += other * (self.data **(other-1)) * out.grad
+
+        out._backward = _backward
+
+        return out
+
     def tanh(self):
         x = self.data
         t = (math.exp(2*x)-1)/(math.exp(2*x)+1)
@@ -73,6 +104,16 @@ class Value:
 
         def _backward():
             self.grad += (1-t**2) *out.grad
+
+        out._backward = _backward
+        return out
+
+    def exp(self):
+        x = self.data
+        out = Value(math.exp(x), (self,), 'exp')
+
+        def _backward():
+            self.grad = out.data * out.grad
 
         out._backward = _backward
         return out
@@ -94,21 +135,82 @@ class Value:
             node._backward()
 
 
-# input x1,x2
-x1 = Value(2.0, label='x1')
-x2 = Value(0.0, label='x2')
+class Neuron:
 
-# weight w1,w2
-w1 = Value(-3.0, label='w1')
-w2 = Value(1.0, label='w2')
-b= Value(6.8813735870195432, label='b')
-x1w1 = x1 * w1; x1w1.label = 'x1w1'
-x2w2 = x2 * w2; x2w2.label = 'x2w2'
-x1w1x2w2 = x1w1+x2w2; x1w1x2w2.label = 'x1w1x2w2'
-n = x1w1x2w2 + b; n.label = 'n'
-o = n.tanh();o.label = 'o'
+    def __init__(self, ninput):
+        self.w = [Value(random.uniform(-1,1)) for _ in range(ninput)]
+        self.b = Value(random.uniform(-1,1))
+
+    def __call__(self, x):
+       # w*x+b
+       act = sum((wi*xi for wi, xi in zip(self.w, x)), self.b)
+       out = act.tanh()
+       return out
+
+class Layer:
+
+    def __init__(self, ninput, noutput):
+        self.neurons = [Neuron(ninput) for _ in range(noutput)]
+
+    def __call__(self, x):
+        outs = [n(x) for n in self.neurons]
+        return outs[0]  if len(outs) == 1 else outs
+
+class MLP:
+
+    def __init__(self, ninput, noutputs):
+        sz = [ninput] + noutputs
+        self.layers = [Layer(sz[i], sz[i+1]) for i in range(len(noutputs))]
+
+    def __call__(self, x):
+        for layer in self.layers:
+            x = layer(x)
+        return x
+
+
+## input x1,x2
+#x1 = Value(2.0, label='x1')
+#x2 = Value(0.0, label='x2')
+#
+## weight w1,w2
+#w1 = Value(-3.0, label='w1')
+#w2 = Value(1.0, label='w2')
+#b= Value(6.8813735870195432, label='b')
+#x1w1 = x1 * w1; x1w1.label = 'x1w1'
+#x2w2 = x2 * w2; x2w2.label = 'x2w2'
+#x1w1x2w2 = x1w1+x2w2; x1w1x2w2.label = 'x1w1x2w2'
+#n = x1w1x2w2 + b; n.label = 'n'
+#o = n.tanh();o.label = 'o'
+
+
+## input x1,x2
+#x1 = Value(2.0, label='x1')
+#x2 = Value(0.0, label='x2')
+#
+## weight w1,w2
+#w1 = Value(-3.0, label='w1')
+#w2 = Value(1.0, label='w2')
+#b= Value(6.8813735870195432, label='b')
+#x1w1 = x1 * w1; x1w1.label = 'x1w1'
+#x2w2 = x2 * w2; x2w2.label = 'x2w2'
+#x1w1x2w2 = x1w1+x2w2; x1w1x2w2.label = 'x1w1x2w2'
+#n = x1w1x2w2 + b; n.label = 'n'
+#e = (2*n).exp()
+#o = (e-1) /(e+1); o.label = 'o'
+
+#x1 = torch.Tensor([2.0]).double(); x1.requires_grad = True
+#x2 = torch.Tensor([0.0]).double(); x2.requires_grad = True
+#w1 = torch.Tensor([-3.0]).double(); w1.requires_grad = True
+#w2 = torch.Tensor([1.0]).double(); w2.requires_grad = True
+#b = torch.Tensor([6.8813735870195432]).double(); b.requires_grad = True
+#
+#n = x1*w1 + x2*w2 + b
+#o = torch.tanh(n)
+
+x = [2.0, 3.0, -1.0]
+n = MLP(3, [4,4,1])
 
 if __name__ == '__main__':
-    o.backward()
-    draw_dot(o).view("expr")
+    #o.backward()
+    draw_dot(n(x)).view("expr")
 
